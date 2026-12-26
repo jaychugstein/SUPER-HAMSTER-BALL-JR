@@ -1,0 +1,6 @@
+#include "../main/game.c"
+void snd(int a,int b,int c,int d,int e,int f){(void)a;(void)b;(void)c;(void)d;(void)e;(void)f;}
+static int n;static uint32_t t=1000;static void run(int f,int h,int d){while(f--){t+=33;g_frame(t,h,d);h=0;}}
+static void shot(void){char q[50];sprintf(q,"out/p%04d.pgm",n++);FILE*O=fopen(q,"wb");fprintf(O,"P5 128 64 255\n");for(int y=0;y<64;y++)for(int x=0;x<128;x++)fputc(fb[(y>>3)*128+x]>>(y&7)&1?255:0,O);fclose(O);}
+#define P(k) (run(1,k,k),run(3,0,0))
+int main(void){g_begin(t);g_still=9;run(5,0,0);P(K_A);shot();P(K_D);P(K_A);shot();P(K_D);P(K_L);P(K_L);shot();printf("vol %d\n",g_volume());P(K_U);P(K_A);shot();printf("off %d\n",KEEP.sound);P(K_D);P(K_R);printf("louder turns it on: %d vol %d\n",KEEP.sound,g_volume());P(K_D);P(K_A);shot();P(K_B);printf("back at %d save %d\n",s_st,g_save);P(K_D);P(K_A);shot();P(K_B);P(K_U);P(K_U);P(K_A);printf("pick? %d\n",s_st);KEEP.reach=20;s_row=5;P(K_A);P(K_A);run(60,0,0);run(16,K_A,K_A|K_B);run(12,0,0);P(K_D);P(K_D);P(K_D);shot();P(K_A);shot();P(K_B);printf("paused again %d row %d\n",s_st,s_row);run(12,0,0);P(K_B);printf("playing %d\n",s_st);run(16,K_A,K_A|K_B);run(12,0,0);g_fps=30;P(K_U);shot();g_leave=false;P(K_A);printf("POOM menu: leaving %d\n",g_leave);g_leave=false;s_row=4;go_(PAUSE);run(12,0,0);P(K_A);printf("pick a level %d leaving %d\n",s_st,g_leave);return 0;}
