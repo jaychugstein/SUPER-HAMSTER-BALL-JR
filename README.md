@@ -16,7 +16,7 @@ Tilt your [POOM](https://github.com/The-POOM/the_poom) and the ground tips with 
   <img src="pictures/play.gif" alt="Rolling round corners in space, dodging sliding cats, flipping off a ski jump, crossing a floor full of holes, and taking the tight corners of The Snake">
 </p>
 
-**Version 1.0** · [What's in it](#whats-in-it) · [The goal is hungry](#the-goal-is-hungry) · [How to play](#how-to-play) · [Stunt park and bowling](#stunt-park-and-bowling) · [Put it on your POOM](#put-it-on-your-poom) · [Questions](#questions)
+**Version 1.0.2** · [What's in it](#whats-in-it) · [The goal is hungry](#the-goal-is-hungry) · [How to play](#how-to-play) · [Stunt park and bowling](#stunt-park-and-bowling) · [Put it on your POOM](#put-it-on-your-poom) · [Questions](#questions)
 
 ## What's in it
 
@@ -108,7 +108,7 @@ To open it again later: **THE GAMER**, then **GAME SLOT**, then **PLAY CURRENT G
 
 **I can't see where I'm going.** Hold **Up** to look down from higher. It remembers.
 
-**How do I get back to the POOM?** Hold **A + B**, then pick **POOM MENU**. From the main menu, pick **QUIT**.
+**How do I get back to the POOM?** Hold **A + B**, then pick **POOM MENU**. From the main menu, pick **QUIT**. On the title screen, press **B**, then **A** to say yes.
 
 <details>
 <summary>For tinkerers</summary>
