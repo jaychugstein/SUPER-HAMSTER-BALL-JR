@@ -22,7 +22,13 @@ keep_t KEEP = { .ver = 3, .up = 2, .view = 45 }; uint8_t LED[9][3]; bool g_leave
 #define R .72f                 // the ball
 #define GRAV 26.f
 #define ROLLS .62f             // a rolling ball only gets this much of a slope's pull: the rest goes into spinning it
-#define PUSH .29f              // how hard a degree of tilt pulls
+#ifndef PUSH
+#define PUSH .44f              // how hard a degree of tilt pulls
+#define DRAG .22f              // what slows him down: a bit at any speed
+#define WIND .009f             // and the air, more and more the faster he goes
+#define BOOST 20.f             // A
+#define BOOSTTOP 26.f
+#endif
 #define THICK .8f
 #define GX 48
 #define GZ 240
@@ -39,7 +45,7 @@ typedef struct { v3 p; bool got; } seed_t; static seed_t s_seed[64]; static int 
 typedef struct { v3 p; float flat; } car_t; static car_t s_car[12]; static float s_wheel, s_wheely, s_wheelgo, s_wheelyaw;      // how long till each toy car pops back up. the hamster wheel: how far round, and how long he's been in it
 static bool park_(void) { return s_lv == PARK; } static bool bowl_(void) { return s_lv == BOWL; }
 // ten pins
-static struct { float x, z, vx, vz, lean, dx, dz; bool down; } s_pin[10]; static int s_pins, s_after; static bool s_gut; static uint32_t s_first; static float s_idle;
+static struct { float x, z, vx, vz, lean, dx, dz; bool down; } s_pin[10]; static int s_pins, s_after; static bool s_gut; static uint32_t s_first; static float s_idle, s_lean;      // s_lean: which way the lane slopes, and how much. it's drawn on the screen, so you can aim off
 static float top_(int s, float x, float z) { const slab_t *a = &L->s[s]; const float t = a->f & XS ? (x - a->x0 - s_off[s].x) / (a->x1 - a->x0) : (z - a->z0 - s_off[s].z) / (a->z1 - a->z0); return Q(a->h0) + s_off[s].y + (a->h0 == a->h1 ? 0 : Q(a->h1 - a->h0) * clampf(t, 0, 1)); }
 static void slope_(int s, float *x, float *z) { const slab_t *a = &L->s[s]; const float d = Q(a->h1 - a->h0); *x = a->f & XS ? d / (a->x1 - a->x0) : 0; *z = a->f & XS ? 0 : d / (a->z1 - a->z0); }
 static bool on_(int s, float x, float z) { const slab_t *a = &L->s[s]; x -= s_off[s].x; z -= s_off[s].z; return x >= a->x0 && x < a->x1 && z >= a->z0 && z < a->z1; }
@@ -74,8 +80,9 @@ static void spin_(float ax, float az, float a)      // rolls it by a, round an a
     for (int k = 0; k < 2; k++) { float *r = m + k * 3; if (k) { const float d = r[0] * m[0] + r[1] * m[1] + r[2] * m[2]; for (int i = 0; i < 3; i++) r[i] -= d * m[i]; } const float l = 1 / sqrtf(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]); for (int i = 0; i < 3; i++) r[i] *= l; } m[6] = m[1] * m[5] - m[2] * m[4]; m[7] = m[2] * m[3] - m[0] * m[5]; m[8] = m[0] * m[4] - m[1] * m[3];
 }
 static float s_hill;
+#define KIND 6      // this many falls in one level and he gets careful near edges
 static void put_(v3 p, float yaw) { s_air = s_flip = 0; s_was = -1; s_yawv = s_hand = 0; s_auto = 1; B.p = p; B.v = V(0, 0, 0); B.ground = true; s_yaw = yaw; s_camy = p.y - R; s_lx = s_ly = s_hill = 0; }
-void g_tilt(float right, float fwd) { const float l = sqrtf(right * right + fwd * fwd), k = l < 1.2f ? 0 : (l - 1.2f) / l; s_tx = clampf(right * k, -26, 26); s_ty = clampf(fwd * k, -26, 26); }      // the first degree or so does nothing, so he can sit still
+void g_tilt(float right, float fwd) { const float l = sqrtf(right * right + fwd * fwd), k = l < .8f ? 0 : (l - .8f) / l; s_tx = clampf(right * k, -26, 26); s_ty = clampf(fwd * k, -26, 26); }      // the first degree or so does nothing, so he can sit still
 static void land_(float hard)      // back on the ground: was that worth anything?
 {
     const float air = s_air; const int fl = (int)((s_flip + 1.4f) / (2 * PI)); s_air = s_flip = 0; a_thud(hard); if (hard > 4) { pop_(255, 255, 255); burst_(V(B.p.x, B.p.y - R + .1f, B.p.z), hard > 9 ? 8 : 5, 3); } if (air < .5f || s_high < 2.2f || s_st != PLAY) return;      // skimming over the top of a hill isn't a trick. you've got to see daylight under him
@@ -94,10 +101,11 @@ static void touches_(bool low)
     if (s_movers) for (int s = 0; s < L->ns; s++) { const slab_t *a = &L->s[s]; if (a->f & 3) touch_(s, a->x0 + s_off[s].x, a->x1 + s_off[s].x, a->z0 + s_off[s].z, a->z1 + s_off[s].z, 15, low); }
 }
 // coming down just short of a platform? he's helped onto it. it looks at where he's going to land, and if that's a near miss it leans him over
-#define NEAR_ 1.25f
+#define NEAR_ (s_sprung ? 1.25f : .5f)      // off a bouncy bit you get more help: you can't steer much up there
+static bool s_sprung;
 static void help_down_(void)
 {
-    if (B.v.y > -1.5f || s_air < .1f) return; const float foot = B.p.y - R; const int I = (int)floorf(B.p.x), J_ = (int)floorf(B.p.z); float best = NEAR_ * NEAR_, gx = 0, gz = 0, gt = 0, gp = 0, gq = 0;
+    if (B.v.y > -1.5f || s_air < (s_sprung ? .1f : .3f)) return; const float foot = B.p.y - R; const int I = (int)floorf(B.p.x), J_ = (int)floorf(B.p.z); float best = NEAR_ * NEAR_, gx = 0, gz = 0, gt = 0, gp = 0, gq = 0;
     for (int pass = 0; pass < 2; pass++) for (int k = 0, n = pass ? s_movers ? L->ns : 0 : 49; k < n; k++) {      // every square round here, then everything that moves
         float x0, x1, z0, z1; int s; if (pass) { const slab_t *a = &L->s[k]; if (!(a->f & 3)) continue; s = k; x0 = a->x0 + s_off[s].x; x1 = a->x1 + s_off[s].x; z0 = a->z0 + s_off[s].z; z1 = a->z1 + s_off[s].z; } else { const int x = I - 3 + k % 7, z = J_ - 3 + k / 7; if (x < 0 || z < 0 || x >= GX || z >= GZ || !s_map[z][x]) continue; s = s_map[z][x] - 1; x0 = x; x1 = x + 1; z0 = z; z1 = z + 1; }
         const float t = top_(s, clampf(B.p.x, x0, x1), clampf(B.p.z, z0, z1)), h = foot - t; if (h < .02f || h > 6) continue; const float T = (B.v.y + sqrtf(B.v.y * B.v.y + 2 * GRAV * h)) / GRAV; if (T > .4f) continue;
@@ -114,23 +122,24 @@ static void step_(float dt, bool tilt)
     const float sy = sinf(s_yaw), cy = cosf(s_yaw), ar = tilt ? s_tx * PUSH : 0, af = tilt ? s_ty * PUSH : 0; const int s = at_(B.p.x, B.p.z, B.p.y - R + (B.v.y < 0 ? -B.v.y * dt : 0)); float sx = 0, sz = 0; if (s >= 0) slope_(s, &sx, &sz); const float g = s < 0 ? -99 : top_(s, B.p.x, B.p.z) + R, vy = sx * B.v.x + sz * B.v.z;      // vy: how fast the ground itself rises under you
     if (s >= 0 && (B.p.y <= g + .01f || (B.ground && B.p.y < g + .12f && B.v.y < vy + 1.2f))) {
         const float in = B.v.y - vy; const uint8_t f = L->s[s].f; if (f & BOUNCE) { if (s_air > .3f) land_(0); B.v.y = park_() ? 16 : 14.4f; if (!park_()) { const float v = sqrtf(B.v.x * B.v.x + B.v.z * B.v.z); if (v < 10 && v > .3f) { B.v.x *= 7.2f / v; B.v.z *= 7.2f / v; } }      // they always throw you far enough
-        B.p.y = g + .05f; B.ground = false; a_boing(); pop_(0, 255, 255); if (park_()) s_combo++; return; }
+        B.p.y = g + .05f; B.ground = false; s_sprung = true; a_boing(); pop_(0, 255, 255); if (park_()) s_combo++; return; }
         if (!B.ground && in < -1.5f) land_(-in); s_air = s_flip = 0; if (in < -4 && !B.ground) { B.v.y = vy - in * .36f; B.p.y = g + .02f; B.ground = false; }      // a plastic ball bounces a bit
         else { if (s != s_was && s_was >= 0 && B.ground) { const float h2 = B.v.x * B.v.x + B.v.z * B.v.z; if (h2 > .5f) { const float k = sqrtf((h2 + B.v.y * B.v.y) / (h2 + vy * vy)), k_ = clampf(k, .4f, 1.6f); B.v.x *= k_; B.v.z *= k_; } }      // going into a slope turns speed along into speed up. none comes from nowhere
-            B.ground = true; B.v.y = sx * B.v.x + sz * B.v.z; B.p.y = g; }
+            s_sprung = false; B.ground = true; B.v.y = sx * B.v.x + sz * B.v.z; B.p.y = g; }
         B.v.x += (ar * cy + af * sy) * dt - GRAV * ROLLS * sx / (1 + sx * sx) * dt; B.v.z += (-ar * sy + af * cy) * dt - GRAV * ROLLS * sz / (1 + sz * sz) * dt; if (s_push && tilt) {
-            const float v = sqrtf(B.v.x * B.v.x + B.v.z * B.v.z); if (s_push > 0) { const float k = 13 * dt * clampf((20 - v) / 6, 0, 1); if (v > 1.2f) { B.v.x += B.v.x / v * k; B.v.z += B.v.z / v * k; } else { B.v.x += sy * k; B.v.z += cy * k; } }      // A: his little legs go mad. whichever way he's rolling, or straight ahead from a standstill
-            else if (v > .01f) { const float d = clampf(1 - (1.9f + 2.5f / v) * dt, 0, 1); B.v.x *= d; B.v.z *= d; } }      // B: he digs his heels in
-        if (f & FAST) { const float v = sqrtf(B.v.x * B.v.x + B.v.z * B.v.z), k = v < 21 ? 36 * dt : 0; if (v > 1) { B.v.x += B.v.x / v * k; B.v.z += B.v.z / v * k; } else B.v.z += k; if (s != s_was) { a_zoom(); pop_(255, 120, 0); } }
-        { const float v2 = B.v.x * B.v.x + B.v.z * B.v.z; if (v2 < 9 && v2 > .04f && s_push <= 0 && !park_() && at_(B.p.x + B.v.x * .24f, B.p.z + B.v.z * .24f, B.p.y - R) < 0) { const float e = 1 - 4 * dt, wx = (ar * cy + af * sy) * (B.v.x < 0 ? -1 : 1), wz = (-ar * sy + af * cy) * (B.v.z < 0 ? -1 : 1); if (wx < 11 * PUSH && at_(B.p.x + B.v.x * .24f, B.p.z, B.p.y - R) < 0) B.v.x *= e; if (wz < 11 * PUSH && at_(B.p.x, B.p.z + B.v.z * .24f, B.p.y - R) < 0) B.v.z *= e; } }      // near an edge, going slowly and not being tipped hard that way, he digs his little feet in
-        { const float v = sqrtf(B.v.x * B.v.x + B.v.z * B.v.z), d = v > .01f ? clampf(1 - (.27f + .3f / v) * dt, 0, 1) : 0; B.v.x *= d; B.v.z *= d; } s_was = s; if (s != s_safeat && (f & SAFE)) { s_safeat = s; const slab_t *a = &L->s[s]; s_safe = V((a->x0 + a->x1) * .5f, 0, (a->z0 + a->z1) * .5f); s_safe.y = top_(s, s_safe.x, s_safe.z) + R; }
+            const float v = sqrtf(B.v.x * B.v.x + B.v.z * B.v.z); if (s_push > 0) { const float k = BOOST * dt * clampf((BOOSTTOP - v) / 6, 0, 1); if (v > 1.2f) { B.v.x += B.v.x / v * k; B.v.z += B.v.z / v * k; } else { B.v.x += sy * k; B.v.z += cy * k; } }      // A: his little legs go mad. whichever way he's rolling, or straight ahead from a standstill
+            else if (v > .01f) { const float d = clampf(1 - (2.2f + 5.f / v) * dt, 0, 1); B.v.x *= d; B.v.z *= d; } }      // B: he digs his heels in
+        if (bowl_() && B.p.z > 10) B.v.x += s_lean * dt; if (f & FAST) { const float v = sqrtf(B.v.x * B.v.x + B.v.z * B.v.z), k = v < 24 ? 44 * dt : 0; if (v > 1) { B.v.x += B.v.x / v * k; B.v.z += B.v.z / v * k; } else B.v.z += k; if (s != s_was) { a_zoom(); pop_(255, 120, 0); } }
+        { const bool still = ar * ar + af * af < 1.2f, kind = s_falls >= KIND; const float v2 = B.v.x * B.v.x + B.v.z * B.v.z; if ((still || kind) && s_push <= 0 && !park_() && !bowl_() && v2 < (kind ? 9 : 4) && v2 > .01f && at_(B.p.x + B.v.x * .24f, B.p.z + B.v.z * .24f, B.p.y - R) < 0) {      // hands still and nearly stopped by an edge: he'll stay put. tip it and over he goes. fall a lot in one level, though, and he starts digging his little feet in
+            const float e = 1 - 4 * dt, hard = 11 * PUSH, wx = (ar * cy + af * sy) * (B.v.x < 0 ? -1 : 1), wz = (-ar * sy + af * cy) * (B.v.z < 0 ? -1 : 1); if (wx < hard && at_(B.p.x + B.v.x * .24f, B.p.z, B.p.y - R) < 0) B.v.x *= e; if (wz < hard && at_(B.p.x, B.p.z + B.v.z * .24f, B.p.y - R) < 0) B.v.z *= e; } }
+        { const float v = sqrtf(B.v.x * B.v.x + B.v.z * B.v.z), d = clampf(1 - (DRAG + WIND * v + .3f / (v < .12f ? .12f : v)) * dt, 0, 1); B.v.x *= d; B.v.z *= d; } s_was = s; if (s != s_safeat && (f & SAFE)) { s_safeat = s; const slab_t *a = &L->s[s]; s_safe = V((a->x0 + a->x1) * .5f, 0, (a->z0 + a->z1) * .5f); s_safe.y = top_(s, s_safe.x, s_safe.z) + R; }
     } else { const float in_ = park_() ? .6f : .28f; B.ground = false; B.v.y -= GRAV * dt; B.v.x += (ar * cy + af * sy) * dt * in_; B.v.z += (-ar * sy + af * cy) * dt * in_; if (s_air <= 0) s_high = 0; { const int u = at_(B.p.x, B.p.z, B.p.y - R); const float up = u < 0 ? 9 : B.p.y - R - top_(u, B.p.x, B.p.z); if (up > s_high) s_high = up; } B.p.y += B.v.y * dt; s_air += dt; if (tilt && !park_() && !bowl_()) help_down_();
         { static float at, held; if (fabsf(B.p.y - at) > .06f) { at = B.p.y; held = 0; } else held += dt; if (held > .4f && !bowl_()) { s_air = s_flip = 0; const float ax = ar * cy + af * sy, az = -ar * sy + af * cy, l = sqrtf(ax * ax + az * az); if (tilt && l > .8f) { held = 0; B.v = V(ax / l * 3.4f, 5.2f, az / l * 3.4f); a_squeak(); burst_(V(B.p.x, B.p.y - .3f, B.p.z), 4, 3); } } }      // not on the ground but not falling: he's wedged in a crack. tip it and he pops out that way
         const float t = sqrtf(s_tx * s_tx + s_ty * s_ty) * .28f * dt; if (tilt && t > .001f) { s_flip += t; spin_(1, 0, t); s_worn += t * R; } }
     for (int i = 0; i < L->nb; i++) {      // things in the way
         const blk_t *b = &L->b[i]; if (B.p.y - R > s_blk[i].y + b->tall || B.p.y + R < s_blk[i].y) continue; const float dx = B.p.x - s_blk[i].x, dz = B.p.z - s_blk[i].z; { const float far = b->hl + R; if (dx > far || dx < -far || dz > far || dz < -far) continue; } const float c = cosf(s_ang[i]), n = sinf(s_ang[i]), lx = dx * c + dz * n, lz = -dx * n + dz * c, qx = clampf(lx, -b->hl, b->hl), qz = clampf(lz, -b->hw, b->hw); float ex = lx - qx, ez = lz - qz, d = sqrtf(ex * ex + ez * ez); if (d >= R * .92f) continue;
         if (d < 1e-4f) { ex = 0; ez = lz < 0 ? -1 : 1; d = -(b->hw - fabsf(lz)); } else { ex /= d; ez /= d; } const float nx = ex * c - ez * n, nz = ex * n + ez * c, w = b->spin * PI / 180, vx = (s_blk[i].x - bw[i].x) / dt - w * dz, vz = (s_blk[i].z - bw[i].z) / dt + w * dx, out = R * .92f - d; B.p.x += nx * out; B.p.z += nz * out; const float vn = (B.v.x - vx) * nx + (B.v.z - vz) * nz;
-        if (b->boing) { const float k = fmaxf(4.4f, -vn * .85f) - vn; B.v.x += nx * k; B.v.z += nz * k; s_boing = .25f; if (s_clk - s_hit[i] > .15f || s_hit[i] == 0) { a_squeak(); s_pts += 20; } s_hit[i] = s_clk; pop_(255, 0, 200); } else if (vn < 0) { B.v.x -= nx * vn * 1.35f; B.v.z -= nz * vn * 1.35f; if (vn < -1.2f && (s_clk - s_hit[i] > .5f || s_hit[i] == 0)) { s_hit[i] = s_clk; pop_(255, 60, 0); if (b->spin) a_clonk(); else a_meow(); } }
+        if (b->boing) { const float k = fmaxf(6.f, -vn * .9f) - vn; B.v.x += nx * k; B.v.z += nz * k; s_boing = .25f; if (s_clk - s_hit[i] > .15f || s_hit[i] == 0) { a_squeak(); s_pts += 20; } s_hit[i] = s_clk; pop_(255, 0, 200); } else if (vn < 0) { B.v.x -= nx * vn * 1.7f; B.v.z -= nz * vn * 1.7f; if (vn < -1.2f && (s_clk - s_hit[i] > .5f || s_hit[i] == 0)) { s_hit[i] = s_clk; pop_(255, 60, 0); if (b->spin) a_clonk(); else a_meow(); } }
     }
     for (int i = 0; i < L->nc; i++) { car_t *c = &s_car[i]; if (c->flat > 0) { c->flat -= dt; continue; } const float x = c->p.x - B.p.x, z = c->p.z - B.p.z, y = B.p.y - R - c->p.y; if (x * x + z * z > 1.5f || y > .8f || y < -.6f) continue; c->flat = 14; s_combo++; s_comboat = s_ms; const int p = 250 * s_combo; s_pts += p; B.v.y = 7; B.p.y += .05f; B.ground = false; a_crunch(); burst_(c->p, 9, 6); pop_(255, 40, 0); s_crushed++; snprintf(s_trick, sizeof s_trick, s_combo > 1 ? "%d CARS! +%d" : "CRUNCH! +%d", s_combo > 1 ? s_combo : p, p); say_(s_trick); if (s_crushed >= 10) done_(0); if (s_combo >= 3) { done_(3); a_cheer(); } }
     if (L->wx && s_wheelgo == 0 && B.ground) { const float x = L->wx - B.p.x, z = L->wz - B.p.z; if (x * x + z * z < 1.1f) { s_wheelgo = .01f; s_wheelyaw = park_() ? PI : 0; B.v = V(0, 0, 0); a_ratchet(1300); say_("RUN RUN RUN!"); } }
@@ -143,12 +152,12 @@ static void step_(float dt, bool tilt)
 // ---------------------------------------------------------------- the bowling
 static void knock_(int i, float dx, float dz) { if (s_pin[i].down) return; s_pin[i].down = true; const float l = sqrtf(dx * dx + dz * dz) + .001f; s_pin[i].dx = dx / l; s_pin[i].dz = dz / l; s_pins++; if (!s_first) s_first = s_ms; add_(500); a_pin(); pop_(255, 255, 255); }
 #ifndef P_HIT      // how the pins behave: heavy, so they don't all go down for any old roll
-#define P_HIT .9f
-#define P_KICK .3f
-#define P_WIDE .7f
-#define P_REACH .05f
-#define P_DRAG 2.5f
-#define P_TIP 2.f
+#define P_HIT .88f
+#define P_KICK .33f
+#define P_WIDE .69f
+#define P_REACH .03f
+#define P_DRAG 2.7f
+#define P_TIP 2.3f
 #endif
 static void pins_(float dt)
 {
@@ -286,9 +295,18 @@ static void talk_(const char *t)      // the hamster says something along the bo
 }
 static bool s_newbest, s_newmost; static float s_time, s_fly; static int s_new;
 static void clock_(char *b, int t, bool fine) { if (t > 59999) t = 59999; if (fine) snprintf(b, 24, "%d:%02d.%d", t / 600, t / 10 % 60, t % 10); else snprintf(b, 24, "%d:%02d", t / 600, t / 10 % 60); }      // t: tenths of a second
+static void lean_(int y)      // which way the lane leans, top right: two arrows for a little, three for a lot
+{
+    const int n = fabsf(s_lean) > 2 ? 3 : 2, w = Sw("LEANS") + 5 + n * 7; box(127 - w, y - 1, w + 1, 9, 0); S("LEANS", 129 - w, y, 1); for (int i = 0; i < n; i++) for (int k = 0; k < 4; k++) { const int x = 127 - n * 7 + i * 7 + (s_lean > 0 ? k : 3 - k); box(x, y + k, 2, 1, 1); box(x, y + 6 - k, 2, 1, 1); }
+}
+static void rush_(void)      // going flat out: the air goes by
+{
+    const float sp = sqrtf(B.v.x * B.v.x + B.v.z * B.v.z), k = clampf((sp - 13) / 9, 0, 1); if (k <= 0 || s_st != PLAY || s_wheelgo > 0) return; const int c = L->look != DAY;
+    for (int i = 0; i < 10; i++) { const float a = i * 2 * PI / 10 + .31f + .5f * sinf(i * 7.f), t = fmodf(s_ms * .0032f + i * .37f, 1), x = cosf(a), y = sinf(a) * .62f, p = 50 + t * 34, q = p + 5 + 9 * k; if (i & 1 && k < .5f) continue; const int x0 = 64 + (int)(x * p), y0 = 34 + (int)(y * p), x1 = 64 + (int)(x * q), y1 = 34 + (int)(y * q); if (y0 < 11) continue; line(x0, y0 + 1, x1, y1 + 1, !c); line(x0, y0 - 1, x1, y1 - 1, !c); line(x0, y0, x1, y1, c); }
+}
 static void hud_(void)
 {
-    char b[24]; if (bowl_()) { snprintf(b, sizeof b, "PINS %d", s_pins); tag_(b, 3, 2, 0); return; }
+    char b[24]; if (bowl_()) { snprintf(b, sizeof b, "PINS %d", s_pins); tag_(b, 3, 2, 0); lean_(1); return; }
     snprintf(b, sizeof b, "%d/%d", park_() ? s_crushed : s_got, park_() ? 10 : s_seeds); if (park_() && s_crushed > 10) snprintf(b, sizeof b, "%d", s_crushed); const int w = Sw(b); box(0, 0, w + (park_() ? 20 : 15), 10, 0); if (park_()) { static const uint16_t A[6] = { 0x0F8, 0x18C, 0x3FE, 0x7FF, 0x7FF, 0x18C }; for (int j = 0; j < 6; j++) for (int i = 0; i < 11; i++) if (A[j] >> i & 1) dot(3 + i, 2 + j, 1); } else star_(2, 1, true);
     S(b, park_() ? 17 : 12, 2, 1); if (park_()) snprintf(b, sizeof b, "%d", s_pts); else clock_(b, (int)(s_time * 10), false); tag_(b, 125, 2, 1);      // the clock. points are only for the stunt park
     if (park_()) { const int x = w + 20; snprintf(b, sizeof b, "%d/%d", s_got, s_seeds); box(x, 0, Sw(b) + 15, 10, 0); star_(x + 2, 1, true); S(b, x + 12, 2, 1); }      // the park's stars too, next to the cars, for the EVERY STAR dare
@@ -339,7 +357,7 @@ void g_begin(uint32_t ms) { s_ms = s_in = ms; for (int i = 0; i < 64; i++) { con
 #endif
     load_(0); put_(s_safe, 0); s_row = 0; }
 static void tick_(void) { a_tick(); }
-static void enter_(int n) { if (n < BOWL) s_last = n; load_(n); if (n == BOWL) s_safe.x += rnd_() & 256 ? 1.5f : -1.5f;      // you start off to one side, so you've got to line it up
+static void enter_(int n) { if (n < BOWL) s_last = n; load_(n); if (n == BOWL) { s_safe.x += rnd_() & 256 ? 1.5f : -1.5f; s_lean = (1.3f + (rnd_() >> 9 & 1) * 1.1f) * (rnd_() & 512 ? 1 : -1); }      // you start off to one side, so you've got to line it up
     put_(s_safe, 0); s_got = s_pts = s_falls = s_crushed = s_combo = s_streak = 0; s_time = 0; s_boing = 0; s_wide = s_near = 0; go_(LOOK); }
 static void add_(int p) { s_pts += p; }
 static void pickup_(void)
@@ -356,9 +374,9 @@ static void draw_(void)
         if (w < 4) for (int i = 0; i < 5; i++) { const int n = w * 5 + i, x = 5 + i * 24, y = 18; const bool on = n == s_row; box(x, y, 22, 26, 1); if (!on) box(x + 1, y + 1, 20, 24, 0); if (n > KEEP.reach) { J("?", x + 11 - Jw("?", 1) / 2, y + 7, !on, 1); continue; } snprintf(b, sizeof b, "%d", n + 1); J(b, x + 11 - Jw(b, 1) / 2, y + 3, !on, 1); for (int k = 0; k < 3; k++) { const int q = x + 3 + k * 6; box(q, y + 18, 5, 5, !on); if (!(KEEP.star[n] >> k & 1)) box(q + 1, y + 19, 3, 3, on); } }
         else for (int i = 0; i < 2; i++) { const bool on = s_row == PARK + i, ok = i ? KEEP.reach >= 5 : open_(); const int x = 4 + i * 61; box(x, 16, 59, 32, 1); if (!on) box(x + 1, 17, 57, 30, 0); const char *t = i ? "BOWLING" : "STUNT PARK"; S(t, x + 30 - Sw(t) / 2, 20, !on); if (!ok) { T("LOCKED", x + 30 - Tw("LOCKED") / 2, 32, !on); continue; } if (i) { for (int k = 0; k < 10; k++) { const int row = k < 4 ? 0 : k < 7 ? 1 : k < 9 ? 2 : 3, c = k < 4 ? k : k < 7 ? k - 4 : k < 9 ? k - 7 : 0, px = x + 19 + row * 4 + c * 8, py = 30 + row * 4; if (k < KEEP.pins) box(px - 1, py - 1, 3, 3, !on); else dot(px, py, !on); } } else for (int k = 0; k < 6; k++) { box(x + 9 + k * 7, 34, 6, 6, !on); if (!(KEEP.park >> k & 1)) box(x + 10 + k * 7, 35, 4, 4, on); } }
         const char *nm = s_row == BOWL ? KEEP.reach < 5 ? "Beat a world to open it" : "ONE ROLL, TEN PINS" : w == 4 ? open_() ? "GO NUTS!" : "Beat all 20 to open it" : s_row <= KEEP.reach ? LV[s_row].name : "NOT YET"; T(nm, 5, 53, 1); if (s_row == PARK && KEEP.bestpark) snprintf(b, sizeof b, "%u", (unsigned)KEEP.bestpark); else if (s_row < PARK && KEEP.best[s_row]) clock_(b, KEEP.best[s_row], false); else b[0] = 0; T(b, 123 - Tw(b), 53, 1); } break;
-    case LOOK: { const float t = in * .001f, p = .5f - .5f * cosf(fmodf(t / (8 + (L->gz - L->sz) * .12f), 1) * 2 * PI); aim_(V(L->sx + (L->gx - L->sx) * p, s_safe.y - R + (s_goaly - s_safe.y + R) * p, L->sz + 3 + (L->gz - L->sz - 3) * p), sinf(t * .5f) * .5f, 0, 0, 7.5f, 5.2f, .52f); scene_(false); box(0, 0, 128, 12, 0); snprintf(b, sizeof b, "%d", s_lv + 1); if (!park_() && !bowl_()) J(b, 3, 0, 1, 1); { const int w = Jw(L->name, 1), x = 64 - w / 2; J(L->name, x < 20 ? 20 : x, 0, 1, 1); } if (park_()) aim_(V(24, 0, 34), t * .35f, 0, 0, 21, 17, .66f), scene_(false), box(0, 0, 128, 12, 0), Jm(L->name, 0, 1, 1); talk_(g_nochip ? "I can't feel the tilt. Motion chip trouble!" : L->say); if (in > 1500 && in / 500 % 3 != 2) tag_("PRESS A", 64, 33, 2); } break;
-    case STEADY: follow_(0); scene_(true); pane_(18, 1, 92, 25); Jm("HOLD IT STILL", 4, 1, 1); box(24, 17, 80, 5, 1); box(25, 18, 78, 3, 0); box(26, 19, (int)(76 * s_calm), 1, 1); if (!s_again && !bowl_()) help_(); if (bowl_()) { box(0, 52, 128, 12, 0); Sm("STEER TILL THE ARROWS END", 55, 1); } break;
-    case PLAY: scene_(true); hud_(); if (in < 700 && !s_time) big_("GO!", 4); else if (s_time < .7f) big_("GO!", 4); else if (s_wheelgo > 0) big_("RUN!", 2); else if (s_viewat && s_ms - s_viewat < 700) { snprintf(b, sizeof b, "ANGLE %d", KEEP.view); tag_(b, 64, 2, 2); } else if (s_say && s_ms - s_note < 1100) { const int w = Jw(s_say, 1); box(64 - w / 2 - 4, 10, w + 8, 14, 0); Jm(s_say, 11, 1, 1); } break;
+    case LOOK: { const float t = in * .001f, p = .5f - .5f * cosf(fmodf(t / (8 + (L->gz - L->sz) * .12f), 1) * 2 * PI); aim_(V(L->sx + (L->gx - L->sx) * p, s_safe.y - R + (s_goaly - s_safe.y + R) * p, L->sz + 3 + (L->gz - L->sz - 3) * p), sinf(t * .5f) * .5f, 0, 0, 7.5f, 5.2f, .52f); scene_(false); box(0, 0, 128, 12, 0); snprintf(b, sizeof b, "%d", s_lv + 1); { const int w = Jw(L->name, 1), x = 64 - w / 2, n = Jw(b, 1); if (park_() || bowl_()) J(L->name, x, 0, 1, 1); else if (n + 8 + w <= 122) { J(b, 3, 0, 1, 1); J(L->name, x < n + 11 ? n + 11 : x, 0, 1, 1); } else { S(b, 1, 4, 1); J(L->name, 127 - w, 0, 1, 1); } } if (park_()) aim_(V(24, 0, 34), t * .35f, 0, 0, 21, 17, .66f), scene_(false), box(0, 0, 128, 12, 0), Jm(L->name, 0, 1, 1); talk_(g_nochip ? "I can't feel the tilt. Motion chip trouble!" : L->say); if (in > 1500 && in / 500 % 3 != 2) tag_("PRESS A", 64, 33, 2); } break;
+    case STEADY: follow_(0); scene_(true); pane_(18, 1, 92, 25); Jm("HOLD IT STILL", 4, 1, 1); box(24, 17, 80, 5, 1); box(25, 18, 78, 3, 0); box(26, 19, (int)(76 * s_calm), 1, 1); if (!s_again && !bowl_()) help_(); if (bowl_()) { box(0, 52, 128, 12, 0); Sm("STEER TILL THE ARROWS END", 55, 1); lean_(27); } break;
+    case PLAY: scene_(true); rush_(); hud_(); if (in < 700 && !s_time) big_("GO!", 4); else if (s_time < .7f) big_("GO!", 4); else if (s_wheelgo > 0) big_("RUN!", 2); else if (s_viewat && s_ms - s_viewat < 700) { snprintf(b, sizeof b, "ANGLE %d", KEEP.view); tag_(b, 64, 2, 2); } else if (s_say && s_ms - s_note < 1100) { const int w = Jw(s_say, 1); box(64 - w / 2 - 4, 10, w + 8, 14, 0); Jm(s_say, 11, 1, 1); } break;
     case PAUSE: { scene_(true); if (s_list) { pane_(6, 1, 116, 62); for (int i = 0; i < 6; i++) { star_(11, 6 + i * 9, KEEP.park >> i & 1); T(DARE[i], 22, 5 + i * 9, 1); } break; } pane_(20, 1, 88, 62); const char *const M[6] = { "KEEP ROLLING", "LEVEL THE TILT", park_() ? "SEE THE DARES" : bowl_() ? "SKIP IT" : "START AGAIN", "OPTIONS", "PICK A LEVEL", "POOM MENU" }; for (int i = 0; i < 6; i++) { if (i == s_row) box(24, 4 + i * 9, 80, 9, 1); T(M[i], 64 - Tw(M[i]) / 2, 5 + i * 9, i != s_row); }
 #ifdef TEST_OPEN
         snprintf(b, sizeof b, "%d", g_fps); tag_(b, 3, 55, 0);      // pictures a second, test builds only
@@ -401,7 +419,7 @@ void g_frame(uint32_t ms, uint8_t hit, uint8_t held)
         if (s_opt == 0) { KEEP.sound ^= S_OFF; if (!(KEEP.sound & S_OFF)) a_yes(); } else if (s_opt == 1) { int v = vol_() + way; if (hit & K_A && v > 5) v = 1; v = v < 1 ? 1 : v > 5 ? 5 : v; KEEP.sound = v << 4; a_seed(3); } else { KEEP.dim = (KEEP.dim + 3 + way) % 3; tick_(); } g_save = true; } break;
     case PICK: { const int w = s_row; if (hit & K_L) s_row = (s_row + 21) % 22; if (hit & K_R) s_row = (s_row + 1) % 22; if (hit & K_D) s_row = s_row >= PARK ? s_row : s_row >= 15 ? PARK : s_row + 5; if (hit & K_U) s_row = s_row >= PARK ? 15 : s_row >= 5 ? s_row - 5 : s_row; if (w != s_row) tick_(); if (hit & K_B) { tick_(); load_(0); s_opt = 0; go_(MENU); } else if (hit & K_A) { if (s_row == BOWL ? KEEP.reach >= 5 : s_row <= KEEP.reach) { a_yes(); s_after = -1; enter_(s_row); } else a_no(); } } break;
     case LOOK: s_clk += dt; move_(); if (hit & K_B) { tick_(); s_row = s_lv; go_(PICK); } else if (hit & K_A) { a_yes(); s_clk = 0; move_(); put_(s_safe, 0); s_tx = s_ty = 0; s_resume = s_again = false; s_calm = 0; go_(STEADY); } break;
-    case STEADY: if (hit & K_B) { if (s_resume) { s_resume = s_again = false; s_row = 0; go_(PAUSE); } else enter_(s_lv); break; } s_calm = clampf((g_still - .15f) / (s_again ? .5f : 1.1f), 0, 1); if (s_calm > in / 400.f) s_calm = in / 400.f; if (in > (s_again ? 3000 : 6000)) s_calm = 1; if (s_calm >= 1) { const bool back = s_resume; s_resume = false; if (back) { s_take = true; s_say = NULL; s_note = 0; go_(PLAY); if (s_again) say_(s_falls == 3 ? "SMALL TIPS!" : "AGAIN!"); s_again = false; a_go(); break; } s_take = true; s_tx = s_ty = 0; s_say = NULL; s_note = 0; go_(PLAY); a_go(); } break;
+    case STEADY: if (hit & K_B) { if (s_resume) { s_resume = s_again = false; s_row = 0; go_(PAUSE); } else enter_(s_lv); break; } s_calm = clampf((g_still - .15f) / (s_again ? .5f : 1.1f), 0, 1); if (s_calm > in / 400.f) s_calm = in / 400.f; if (in > (s_again ? 3000 : 6000)) s_calm = 1; if (s_calm >= 1) { const bool back = s_resume; s_resume = false; if (back) { s_take = true; s_say = NULL; s_note = 0; go_(PLAY); if (s_again) say_(s_falls == 3 ? "SMALL TIPS!" : s_falls == KIND ? "CAREFUL PAWS!" : "AGAIN!"); s_again = false; a_go(); break; } s_take = true; s_tx = s_ty = 0; s_say = NULL; s_note = 0; go_(PLAY); a_go(); } break;
     case PLAY: { static float both; const bool two = (held & (K_A | K_B)) == (K_A | K_B); both = two ? both + dt : 0; if (both > .45f) { both = 0; tick_(); s_row = 0; s_list = false; s_push = 0; go_(PAUSE); if (s_viewed) { s_viewed = false; g_save = true; } if (park_() && (uint32_t)s_pts > KEEP.bestpark) { KEEP.bestpark = s_pts; g_save = true; } break; } }
         { const bool two = (held & (K_A | K_B)) == (K_A | K_B); const float was = s_push, v = sqrtf(B.v.x * B.v.x + B.v.z * B.v.z); s_push = two || (bowl_() && B.p.z > 32) ? 0 : held & K_A ? 1 : held & K_B ? -1 : 0; if (s_push > 0 && was <= 0) { a_boost(); pop_(255, 110, 0); if (B.ground) burst_(V(B.p.x, B.p.y - R + .1f, B.p.z), 6, 3); } if (s_push < 0 && was >= 0 && v > 3) a_skid(v); }
         s_hand = held & K_L ? -1 : held & K_R ? 1 : 0; if (s_hand != 0) s_auto = -.6f; if (held & (K_U | K_D)) { s_turnv += dt * 32; while (s_turnv >= 1) { s_turnv -= 1; const int v = KEEP.view + ((held & K_U) ? 1 : -1); KEEP.view = v < 20 ? 20 : v > 70 ? 70 : v; } s_viewat = ms; s_viewed = true; }
@@ -413,7 +431,7 @@ void g_frame(uint32_t ms, uint8_t hit, uint8_t held)
             const float sp = fabsf(B.v.x) + fabsf(B.v.z); if (!s_gut && !s_first && B.p.y < 0 && B.p.z < 60 && (B.p.x < 11 || B.p.x > 17)) { s_gut = true; say_("GUTTER BALL!"); a_gutter(); pop_(80, 0, 255); } s_idle = B.p.z > 30 && sp < .6f ? s_idle + dt : 0;
             if (B.p.y < -6 || s_idle > 2 || (s_first && ms - s_first > 3800) || (B.p.z > 62 && !s_first && B.p.y < -.8f)) { s_new = 0; if (s_pins == 10) { add_(5000); a_strike(); pop_(255, 255, 0); } else if (s_pins > 6) { a_cheer(); a_yes(); } else if (!s_pins) a_burp(); if (s_pins > KEEP.pins) KEEP.pins = s_pins; g_save = true; s_push = 0; go_(BOWLED); }
         } else if (!park_()) { float fl = 99; for (int i = 0; i < L->ns; i++) { const slab_t *a = &L->s[i]; const float dz = fmaxf(fmaxf(a->z0 - B.p.z, B.p.z - a->z1), 0); if (dz < 14) { const float t = Q(a->h0 < a->h1 ? a->h0 : a->h1); if (t < fl) fl = t; } } if (B.p.y < fl - 1.2f || fl > 90) { s_falls++; s_push = 0; s_combo = 0; go_(FELL); a_fall(); } } break;
-    case FELL: STEPS(false); follow_(dt); if (AT(950)) a_splat(); if (in > 1100) { put_(s_safe, 0); s_tx = s_ty = 0; s_resume = s_again = true; s_calm = 0; go_(STEADY); } break;      // back he goes, and it levels to however you're holding it now
+    case FELL: STEPS(false); follow_(dt); if (AT(700)) a_splat(); if (in > 820) { put_(s_safe, 0); s_tx = s_ty = 0; s_resume = s_again = true; s_calm = 0; go_(STEADY); } break;      // back he goes, and it levels to however you're holding it now
     case PAUSE: { if (s_list) { if (hit & (K_A | K_B)) { s_list = false; tick_(); } break; } const int w = s_row; if (hit & K_U) s_row = (s_row + 5) % 6; if (hit & K_D) s_row = (s_row + 1) % 6; if (w != s_row) tick_(); if (in < 250) break; if (hit & K_B) { tick_(); go_(PLAY); } else if (hit & K_A) { a_yes(); if (s_row == 0) go_(PLAY); else if (s_row == 1) { s_resume = true; s_again = false; s_calm = 0; go_(STEADY); } else if (s_row == 2) { if (park_()) s_list = true; else if (bowl_()) { if (s_after == PARK) go_(END); else if (s_after >= 0) enter_(s_after); else { s_row = BOWL; go_(PICK); } } else enter_(s_lv); } else if (s_row == 3) { s_from = PAUSE; s_opt = 0; go_(OPTS); } else if (s_row == 4) { s_row = s_lv; go_(PICK); } else g_leave = true; } } break;
     case GOAL: {      // the close-up. cheeks.h draws it, this makes the noises
         B.v = V(0, 0, 0); if (AT(C_SHUT)) { a_chomp(); pop_(255, 60, 120); } for (int i = 0; i < 4; i++) if (AT(C_CHEW + 100 + (uint32_t)i * 315)) a_munch(i & 1); if (AT(C_WIDE)) a_uhoh(); if (AT(C_WIDE + 170)) a_swell(C_SPIT - C_WIDE - 190); if (AT(C_SPIT)) { a_spit(); pop_(255, 255, 0); } if (AT(C_SPLAT)) { a_glass(); pop_(255, 255, 255); } if (AT(C_SPLAT + 230)) a_slide(C_SLIP - C_SPLAT - 230); if (AT(C_SLIP)) a_drop(); if (AT(C_OOPS)) { a_goal(); a_cheer(); pop_(0, 255, 120); } if (AT(C_BURP)) a_burp(); if (AT(C_OOPS + 950)) a_oops();

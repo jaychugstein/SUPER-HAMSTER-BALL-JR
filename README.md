@@ -16,7 +16,7 @@ Tilt your [POOM](https://github.com/The-POOM/the_poom) and the ground tips with 
   <img src="pictures/play.gif" alt="Rolling round corners in space, dodging sliding cats, flipping off a ski jump, crossing a floor full of holes, and taking the tight corners of The Snake">
 </p>
 
-**Version 1.0.2** · [What's in it](#whats-in-it) · [The goal is hungry](#the-goal-is-hungry) · [How to play](#how-to-play) · [Stunt park and bowling](#stunt-park-and-bowling) · [Put it on your POOM](#put-it-on-your-poom) · [Questions](#questions)
+**Version 1.1** · [What's in it](#whats-in-it) · [The goal is hungry](#the-goal-is-hungry) · [How to play](#how-to-play) · [Stunt park and bowling](#stunt-park-and-bowling) · [Put it on your POOM](#put-it-on-your-poom) · [Questions](#questions)
 
 ## What's in it
 
@@ -25,10 +25,10 @@ Tilt your [POOM](https://github.com/The-POOM/the_poom) and the ground tips with 
 - **Your best time and your most stars** are kept for every level.
 - **A bowling alley** after every world. One roll. Ten pins.
 - **A stunt park** when you've finished all 20.
-- **No countdown, no lives and no points to worry about.** Fall off as much as you like. He'll live. It only costs you time.
+- **No countdown, no lives and no points to worry about.** You will fall off, and he'll live. It only costs you time.
 - **Nine lights** that run faster as he does, and follow whatever's going on.
 
-It takes about 20 minutes to get through once. Getting every star takes a lot longer.
+It takes about 20 minutes to get through once, more if you fall a lot. Getting every star takes a lot longer.
 
 ## The goal is hungry
 
@@ -56,7 +56,9 @@ The menu has options, the level list, and **POOM MENU** to leave the game. **LEV
 A few tips:
 
 - Small tips of the hand go a long way. If he's getting away from you, hold **B**.
-- Wait for the cats. They never do anything for you.
+- Wait for the cats. They shove.
+- **A** is fast. It's also how most hamsters leave the road.
+- Fall six times in one level and he starts being careful near the edges. He's had enough too.
 - Going for a time? The clock keeps running when you fall off.
 - You don't have to get every star in the same go as your best time. Each one is kept.
 
@@ -77,7 +79,7 @@ A few tips:
 
 Your best score there is kept too.
 
-**The bowling alley** gives you one roll. You can steer until the arrows end, then it's up to him. Straight down the middle won't do it. Aim just off to one side, like the real thing.
+**The bowling alley** gives you one roll. You can steer until the arrows end, then it's up to him. **The lane leans**, a different way every time. The sign in the corner says which way, and how much: two arrows for a little, three for a lot. Aim off to the other side and let him drift back to the pins.
 
 ## Put it on your POOM
 
